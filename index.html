@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>初見 SHOKEN｜食材入貨與成本監控系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { background-color: #F7F6F2; color: #121212; -webkit-tap-highlight-color: transparent; }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- Firebase Compat SDK（方便單一 HTML 直接連線雲端） -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    // =========================================================================
+    // 已接駁你的專屬 Firebase 專案 (shoken-57f7b)
+    // 所有員工手機入貨紀錄都會即時雲端同步到老闆手機！
+    // =========================================================================
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCZ_ocuWFACDDbtzXvKCob5luyVmMsjb-w",
+      authDomain: "shoken-57f7b.firebaseapp.com",
+      projectId: "shoken-57f7b",
+      storageBucket: "shoken-57f7b.firebasestorage.app",
+      messagingSenderId: "1080896707937",
+      appId: "1:1080896707937:web:aea58cd27c1ba0d972f920",
+      measurementId: "G-WE8LP7JKMP"
+    };
+
+    const hasFirebase = Boolean(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId);
+    let db = null;
+    if (hasFirebase) {
+      try {
+        if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+        db = firebase.firestore();
+      } catch (e) {
+        console.error('Firebase init error:', e);
+      }
+    }
+
+    const CATEGORY_GROUPS = [
+      { id: 'beef', title: '牛肉類', subtitle: '共 7 款（自動加總至牛肉總計 %）' },
+      { id: 'pork', title: '豚肉／其他', subtitle: '共 1 款' },
+      { id: 'sashimi', title: '刺身海鮮類', subtitle: '共 6 款（自動加總至刺身總計 %）' },
+    ];
+
+    const CATEGORIES = [
+      { id: 'katsu_beef', group: 'beef', label: '吉列牛', color: '#B45309', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'snow_beef', group: 'beef', label: '雪花牛片', color: '#D97706', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'short_rib', group: 'beef', label: '牛仔骨', color: '#991B1B', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'hotpot_beef', group: 'beef', label: '火鍋牛片', color: '#B91C1C', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'value_beef', group: 'beef', label: '平價牛片', color: '#C2410C', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'jp_wagyu', group: 'beef', label: '日本和牛', color: '#7F1D1D', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'wagyu_hotpot', group: 'beef', label: '和牛火鍋片', color: '#9A3412', bg: 'bg-amber-50/80', border: 'border-[#C5A059]', text: 'text-amber-950', isFood: true },
+      { id: 'char_siu', group: 'pork', label: '叉燒', color: '#52525B', bg: 'bg-zinc-100', border: 'border-zinc-300', text: 'text-zinc-800', isFood: true },
+      { id: 'salmon_sashimi', group: 'sashimi', label: '三文魚刺身', color: '#E11D48', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+      { id: 'tuna_sashimi', group: 'sashimi', label: '吞拿魚刺身', color: '#BE123C', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+      { id: 'hamachi_sashimi', group: 'sashimi', label: '油甘魚刺身', color: '#475569', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+      { id: 'amaebi_sashimi', group: 'sashimi', label: '甜蝦刺身', color: '#F43F5E', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+      { id: 'scallop_sashimi', group: 'sashimi', label: '帶子刺身', color: '#64748B', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+      { id: 'uni', group: 'sashimi', label: '海膽', color: '#D97706', bg: 'bg-rose-50/70', border: 'border-rose-300', text: 'text-slate-800', isFood: true },
+    ];
+
+    const EXTRA_CATEGORIES = [
+      { id: 'supplies', group: 'extra', label: '包裝消耗品', color: '#71717A', bg: 'bg-zinc-50', border: 'border-zinc-200', text: 'text-zinc-600', isFood: false },
+      { id: 'other_food', group: 'extra', label: '其他食材', color: '#15803D', bg: 'bg-emerald-50/60', border: 'border-emerald-200', text: 'text-emerald-800', isFood: true },
+    ];
+
+    const ALL_CATEGORIES = [...CATEGORIES, ...EXTRA_CATEGORIES];
+    const CATEGORY_MAP = Object.fromEntries(ALL_CATEGORIES.map((c) => [c.id, c]));
+
+    const DEFAULT_SETTINGS = {
+      posRevenue: 0,
+      partTimeLabor: 12000,
+      rent: 60000,
+      fullTimeSalary: 88000,
+      utilities: 15000,
+      operatingDays: 26,
+      ownerPin: '8888',
+    };
+
+    const getOffsetDateStr = (daysOffset = 0) => {
+      const d = new Date();
+      d.setDate(d.getDate() + daysOffset);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    const fmtHKD = (val) => `$${Math.round(Number(val) || 0).toLocaleString('en-HK')}`;
+    const fmtPct = (val) => `${(Number(val) || 0).toFixed(1)}%`;
+
+    function Badge({ value, greenMax, yellowMax }) {
+      if (value <= greenMax) {
+        return <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">健康</span>;
+      }
+      if (value <= yellowMax) {
+        return <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">留意偏高</span>;
+      }
+      return <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-700 border border-red-200">超支警告</span>;
+    }
+
+    function App() {
+      const todayStr = useMemo(() => getOffsetDateStr(0), []);
+      const [mode, setMode] = useState('staff');
+      const [ownerView, setOwnerView] = useState('monthly');
+      const [ownerUnlocked, setOwnerUnlocked] = useState(false);
+      const [showPinModal, setShowPinModal] = useState(false);
+      const [pinInput, setPinInput] = useState('');
+      const [pinError, setPinError] = useState('');
+
+      const [purchases, setPurchases] = useState([]);
+      const [dailyPosMap, setDailyPosMap] = useState({});
+      const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+
+      const [toast, setToast] = useState(null);
+      const [showFixedModal, setShowFixedModal] = useState(false);
+      const [fixedDraft, setFixedDraft] = useState(DEFAULT_SETTINGS);
+      const [showExtraCats, setShowExtraCats] = useState(false);
+      const [filterCategory, setFilterCategory] = useState('all');
+
+      const [dailyDate, setDailyDate] = useState(todayStr);
+      const [formDate, setFormDate] = useState(todayStr);
+      const [quickModalCat, setQuickModalCat] = useState(null);
+      const [amountInput, setAmountInput] = useState('');
+      const [noteInput, setNoteInput] = useState('');
+      const [submitting, setSubmitting] = useState(false);
+
+      const showToast = (msg, type = 'success') => {
+        setToast({ msg, type });
+        setTimeout(() => setToast(null), 2800);
+      };
+
+      // 即時雲端監聽
+      useEffect(() => {
+        if (!db) return;
+        const unsub1 = db.collection('shoken_purchases').onSnapshot((snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+          setPurchases(list);
+        });
+        const unsub2 = db.collection('shoken_settings').doc('owner').onSnapshot((snap) => {
+          if (snap.exists) {
+            const data = { ...DEFAULT_SETTINGS, ...snap.data() };
+            setSettings(data);
+            setFixedDraft(data);
+          }
+        });
+        const unsub3 = db.collection('shoken_daily_pos').onSnapshot((snap) => {
+          const map = {};
+          snap.docs.forEach((d) => { map[d.id] = Number(d.data()?.amount) || 0; });
+          setDailyPosMap(map);
+        });
+        return () => { unsub1(); unsub2(); unsub3(); };
+      }, []);
+
+      const saveOwnerSetting = async (patch) => {
+        const next = { ...settings, ...patch };
+        setSettings(next);
+        setFixedDraft(next);
+        if (db) {
+          await db.collection('shoken_settings').doc('owner').set(next);
+        }
+      };
+
+      const saveDailyPos = async (dateStr, val) => {
+        const num = Number(val) || 0;
+        setDailyPosMap((prev) => ({ ...prev, [dateStr]: num }));
+        if (db) {
+          await db.collection('shoken_daily_pos').doc(dateStr).set({ date: dateStr, amount: num, updatedAt: Date.now() });
+        }
+      };
+
+      const handleAddPurchase = async (e) => {
+        e.preventDefault();
+        const amt = Number(amountInput);
+        if (!amt || amt <= 0) {
+          showToast('請輸入正確銀碼（例如 500）', 'error');
+          return;
+        }
+        setSubmitting(true);
+        const entry = {
+          date: formDate,
+          category: quickModalCat,
+          amount: amt,
+          note: noteInput.trim(),
+          createdAt: Date.now(),
+        };
+        try {
+          if (db) {
+            await db.collection('shoken_purchases').add(entry);
+          } else {
+            setPurchases((prev) => [{ id: `local-${Date.now()}`, ...entry }, ...prev]);
+          }
+          showToast(`已登記：${CATEGORY_MAP[quickModalCat]?.label} ${fmtHKD(amt)}`);
+          setAmountInput('');
+          setNoteInput('');
+          setQuickModalCat(null);
+        } catch (err) {
+          showToast('上傳失敗，請檢查網絡', 'error');
+        } finally {
+          setSubmitting(false);
+        }
+      };
+
+      const handleDelete = async (item) => {
+        if (db && !String(item.id).startsWith('local-')) {
+          await db.collection('shoken_purchases').doc(item.id).delete();
+        } else {
+          setPurchases((prev) => prev.filter((p) => p.id !== item.id));
+        }
+        showToast('已刪除紀錄');
+      };
+
+      const stats = useMemo(() => {
+        const byCat = {};
+        ALL_CATEGORIES.forEach((c) => { byCat[c.id] = 0; });
+        let totalAll = 0, pureFood = 0, beefTotal = 0, sashimiTotal = 0;
+        purchases.forEach((p) => {
+          const amt = Number(p.amount) || 0;
+          totalAll += amt;
+          if (byCat[p.category] !== undefined) byCat[p.category] += amt;
+          const info = CATEGORY_MAP[p.category];
+          if (info?.isFood !== false) pureFood += amt;
+          if (info?.group === 'beef') beefTotal += amt;
+          if (info?.group === 'sashimi') sashimiTotal += amt;
+        });
+        const posRev = Number(settings.posRevenue) || 0;
+        const ptLabor = Number(settings.partTimeLabor) || 0;
+        const fixedCosts = (Number(settings.rent) || 0) + (Number(settings.fullTimeSalary) || 0) + (Number(settings.utilities) || 0);
+        const opDays = Math.max(1, Number(settings.operatingDays) || 26);
+        const dailyFixed = (fixedCosts + ptLabor) / opDays;
+        return {
+          byCat, totalAll, pureFood, beefTotal, sashimiTotal, posRev, ptLabor, fixedCosts, opDays, dailyFixed,
+          netProfit: posRev > 0 ? posRev - totalAll - fixedCosts - ptLabor : 0,
+          pureFoodPct: posRev > 0 ? (pureFood / posRev) * 100 : 0,
+          beefPct: posRev > 0 ? (beefTotal / posRev) * 100 : 0,
+          sashimiPct: posRev > 0 ? (sashimiTotal / posRev) * 100 : 0,
+          ranked: CATEGORIES.map((c) => ({ ...c, amount: byCat[c.id] || 0 })).sort((a, b) => b.amount - a.amount),
+        };
+      }, [purchases, settings]);
+
+      const dailyRecords = useMemo(() => purchases.filter((p) => p.date === dailyDate), [purchases, dailyDate]);
+      const dailyStats = useMemo(() => {
+        let totalAll = 0, pureFood = 0, beefTotal = 0, sashimiTotal = 0;
+        dailyRecords.forEach((p) => {
+          const amt = Number(p.amount) || 0;
+          totalAll += amt;
+          const info = CATEGORY_MAP[p.category];
+          if (info?.isFood !== false) pureFood += amt;
+          if (info?.group === 'beef') beefTotal += amt;
+          if (info?.group === 'sashimi') sashimiTotal += amt;
+        });
+        const dayPos = Number(dailyPosMap[dailyDate]) || 0;
+        return {
+          totalAll, pureFood, beefTotal, sashimiTotal, dayPos,
+          netProfit: dayPos > 0 ? dayPos - totalAll - stats.dailyFixed : 0,
+          pureFoodPct: dayPos > 0 ? (pureFood / dayPos) * 100 : 0,
+          beefPct: dayPos > 0 ? (beefTotal / dayPos) * 100 : 0,
+          sashimiPct: dayPos > 0 ? (sashimiTotal / dayPos) * 100 : 0,
+        };
+      }, [dailyRecords, dailyPosMap, dailyDate, stats.dailyFixed]);
+
+      const filteredPurchases = useMemo(
+        () => (filterCategory === 'all' ? purchases : purchases.filter((p) => p.category === filterCategory)),
+        [purchases, filterCategory]
+      );
+
+      const handleExportCSV = () => {
+        const headers = ['日期', '類別', '金額(HK$)', '備註'];
+        const rows = purchases.map((p) => [p.date, CATEGORY_MAP[p.category]?.label || p.category, p.amount, `"${(p.note || '').replace(/"/g, '""')}"`]);
+        const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `初見SHOKEN_食材入貨明細_${todayStr}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      return (
+        <div className="min-h-screen pb-14">
+          {toast && (
+            <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl shadow-xl text-sm font-bold ${toast.type === 'error' ? 'bg-red-700 text-white' : 'bg-[#121212] text-[#C5A059] border border-[#C5A059]/40'}`}>
+              {toast.msg}
+            </div>
+          )}
+
+          {/* 即按即入銀碼彈窗 */}
+          {quickModalCat && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" onClick={() => setQuickModalCat(null)}>
+              <form onSubmit={handleAddPurchase} onClick={(e) => e.stopPropagation()} className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden">
+                <div className="bg-[#121212] px-5 py-3.5 flex items-center justify-between">
+                  <div>
+                    <span className="text-[#C5A059] font-bold text-base">{CATEGORY_MAP[quickModalCat]?.label}</span>
+                    <span className="text-[11px] text-zinc-400 ml-2">{formDate}</span>
+                  </div>
+                  <button type="button" onClick={() => setQuickModalCat(null)} className="text-zinc-400 text-xl leading-none">×</button>
+                </div>
+                <div className="p-5 space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-600">輸入銀碼 (HK$)</label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 font-bold text-lg">$</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        autoFocus
+                        required
+                        min="1"
+                        step="any"
+                        placeholder="例如：500"
+                        value={amountInput}
+                        onChange={(e) => setAmountInput(e.target.value)}
+                        className="w-full bg-zinc-50 border-2 border-[#C5A059] rounded-xl pl-8 pr-3 py-3 text-xl font-black focus:outline-none focus:bg-white"
+                      />
+                    </div>
+                    <button type="submit" disabled={submitting} className="px-5 py-3.5 rounded-xl bg-[#121212] text-[#C5A059] font-bold text-base whitespace-nowrap">
+                      {submitting ? '...' : '確定'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="備註（選填）"
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-[#C5A059]"
+                  />
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* PIN 碼驗證彈窗 */}
+          {showPinModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={() => setShowPinModal(false)}>
+              <form
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pinInput === String(settings.ownerPin || '8888')) {
+                    setOwnerUnlocked(true);
+                    setShowPinModal(false);
+                    setMode('owner');
+                    setPinInput('');
+                    setPinError('');
+                  } else {
+                    setPinError('密碼不正確');
+                    setPinInput('');
+                  }
+                }}
+                className="w-full max-w-xs bg-white rounded-2xl shadow-2xl overflow-hidden"
+              >
+                <div className="bg-[#121212] px-5 py-4 flex items-center justify-between">
+                  <span className="text-white font-bold text-sm">老闆專用驗證</span>
+                  <button type="button" onClick={() => setShowPinModal(false)} className="text-zinc-400 text-xl leading-none">×</button>
+                </div>
+                <div className="p-5 space-y-3">
+                  <p className="text-xs text-zinc-500 text-center">請輸入 PIN 碼（預設 8888）</p>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoFocus
+                    maxLength={6}
+                    value={pinInput}
+                    onChange={(e) => { setPinInput(e.target.value); setPinError(''); }}
+                    placeholder="••••"
+                    className="w-full text-center tracking-[0.5em] text-2xl font-black bg-zinc-50 border-2 border-[#C5A059] rounded-xl py-3 focus:outline-none"
+                  />
+                  {pinError && <p className="text-xs text-red-600 font-bold text-center">{pinError}</p>}
+                  <button type="submit" className="w-full py-3 rounded-xl bg-[#121212] text-[#C5A059] font-bold text-sm">解鎖進入</button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 固定開支與 PIN 碼設定彈窗 */}
+          {showFixedModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+              <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
+                <div className="bg-[#121212] px-5 py-4 flex items-center justify-between">
+                  <span className="text-white font-bold text-sm">固定開支與密碼設定</span>
+                  <button onClick={() => setShowFixedModal(false)} className="text-zinc-400 text-xl leading-none">×</button>
+                </div>
+                <div className="p-5 space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">舖租 (HK$/月)</label>
+                    <input type="number" value={fixedDraft.rent} onChange={(e) => setFixedDraft({ ...fixedDraft, rent: Number(e.target.value) })} className="w-full border border-zinc-300 rounded-xl px-3 py-2 text-sm font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">全職人工合計 (HK$/月)</label>
+                    <input type="number" value={fixedDraft.fullTimeSalary} onChange={(e) => setFixedDraft({ ...fixedDraft, fullTimeSalary: Number(e.target.value) })} className="w-full border border-zinc-300 rounded-xl px-3 py-2 text-sm font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">電費及雜費 (HK$/月)</label>
+                    <input type="number" value={fixedDraft.utilities} onChange={(e) => setFixedDraft({ ...fixedDraft, utilities: Number(e.target.value) })} className="w-full border border-zinc-300 rounded-xl px-3 py-2 text-sm font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">每月營業天數（預設 26 日）</label>
+                    <input type="number" min="1" max="31" value={fixedDraft.operatingDays} onChange={(e) => setFixedDraft({ ...fixedDraft, operatingDays: Number(e.target.value) })} className="w-full border border-zinc-300 rounded-xl px-3 py-2 text-sm font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">老闆看板 PIN 碼</label>
+                    <input type="text" maxLength={6} inputMode="numeric" value={fixedDraft.ownerPin || '8888'} onChange={(e) => setFixedDraft({ ...fixedDraft, ownerPin: e.target.value.replace(/\D/g, '') })} className="w-full border border-zinc-300 rounded-xl px-3 py-2 text-sm font-bold tracking-widest" />
+                  </div>
+                  <button
+                    onClick={async () => {
+                      await saveOwnerSetting(fixedDraft);
+                      setShowFixedModal(false);
+                      showToast('已儲存設定');
+                    }}
+                    className="w-full py-3 rounded-xl bg-[#121212] text-[#C5A059] font-bold text-sm mt-2"
+                  >
+                    儲存並即時套用
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Header */}
+          <header className="sticky top-0 z-40 bg-[#121212] text-white shadow-md">
+            <div className="max-w-4xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 flex items-center justify-center">
+                    <span className="text-[#C5A059] font-bold text-lg">初</span>
+                  </div>
+                  <div>
+                    <h1 className="text-base font-bold leading-tight">初見 <span className="text-[#C5A059] font-light text-xs tracking-widest">SHOKEN</span></h1>
+                    <p className="text-[11px] text-zinc-400">
+                      {hasFirebase && db ? '🟢 雲端即時同步已啟用' : '🟡 本機預覽模式（未填 Firebase 設定）'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="flex bg-zinc-900 p-1 rounded-xl border border-zinc-800 w-full sm:w-auto">
+                <button onClick={() => setMode('staff')} className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-bold transition ${mode === 'staff' ? 'bg-white text-[#121212]' : 'text-zinc-400'}`}>
+                  員工入貨模式
+                </button>
+                <button
+                  onClick={() => { if (ownerUnlocked) setMode('owner'); else setShowPinModal(true); }}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-bold transition ${mode === 'owner' ? 'bg-[#C5A059] text-[#121212]' : 'text-zinc-400'}`}
+                >
+                  老闆手機看板
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-4xl mx-auto px-4 pt-5">
+            {mode === 'staff' ? (
+              <div className="max-w-lg mx-auto space-y-5">
+                <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-xs space-y-4">
+                  <div>
+                    <h2 className="text-lg font-bold">登記今日入貨</h2>
+                    <p className="text-xs text-zinc-500">撳一下食材即彈出銀碼輸入框，填完撳確定就完成。</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 mb-1">入貨日期</label>
+                    <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} className="w-full bg-zinc-50 border border-zinc-300 rounded-xl px-3.5 py-2.5 text-sm font-medium" />
+                  </div>
+                  {CATEGORY_GROUPS.map((grp) => (
+                    <div key={grp.id}>
+                      <div className="flex justify-between items-center mb-1.5 px-0.5">
+                        <span className="text-xs font-bold">{grp.title}</span>
+                        <span className="text-[10px] text-zinc-400">{grp.subtitle}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {CATEGORIES.filter((c) => c.group === grp.id).map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => { setAmountInput(''); setNoteInput(''); setQuickModalCat(cat.id); }}
+                            className={`px-3 py-4 rounded-xl text-sm font-bold border-2 transition active:scale-95 ${cat.bg} ${cat.border} ${cat.text}`}
+                          >
+                            {cat.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="pt-2 border-t border-zinc-100">
+                    <button type="button" onClick={() => setShowExtraCats((v) => !v)} className="text-xs font-semibold text-zinc-500 underline">
+                      {showExtraCats ? '收起其他選項' : '+ 顯示包裝消耗品／其他食材'}
+                    </button>
+                    {showExtraCats && (
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        {EXTRA_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => { setAmountInput(''); setNoteInput(''); setQuickModalCat(cat.id); }}
+                            className={`px-3 py-3.5 rounded-xl text-sm font-bold border transition active:scale-95 ${cat.bg} ${cat.border} ${cat.text}`}
+                          >
+                            {cat.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-xs">
+                  <h3 className="text-sm font-bold mb-3">最近提交紀錄</h3>
+                  {purchases.length === 0 ? (
+                    <p className="text-xs text-zinc-400 text-center py-6">暫無入貨紀錄</p>
+                  ) : (
+                    <div className="divide-y divide-zinc-100">
+                      {purchases.slice(0, 8).map((item) => (
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold px-2 py-0.5 rounded bg-zinc-100">{CATEGORY_MAP[item.category]?.label || item.category}</span>
+                            <span className="text-xs text-zinc-400 ml-2">{item.date}</span>
+                            {item.note && <p className="text-xs text-zinc-500 mt-1">{item.note}</p>}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold">{fmtHKD(item.amount)}</span>
+                            <button onClick={() => handleDelete(item)} className="text-xs text-red-500 px-2 py-1">刪除</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-zinc-200">
+                  <button onClick={() => setOwnerView('monthly')} className={`flex-1 py-2.5 rounded-xl text-xs font-bold ${ownerView === 'monthly' ? 'bg-[#121212] text-[#C5A059]' : 'text-zinc-500'}`}>每月累計</button>
+                  <button onClick={() => setOwnerView('daily')} className={`flex-1 py-2.5 rounded-xl text-xs font-bold ${ownerView === 'daily' ? 'bg-[#121212] text-[#C5A059]' : 'text-zinc-500'}`}>每日監控</button>
+                  <button onClick={() => { setFixedDraft(settings); setShowFixedModal(true); }} className="px-3.5 py-2.5 rounded-xl bg-zinc-100 text-xs font-bold text-zinc-700">設定</button>
+                </div>
+
+                {ownerView === 'monthly' ? (
+                  <>
+                    <div className="bg-[#121212] text-white rounded-2xl p-5 space-y-3">
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm font-bold text-[#C5A059]">本月核心數據</span>
+                        <button
+                          onClick={async () => {
+                            const sum = Object.values(dailyPosMap).reduce((a, b) => a + (Number(b) || 0), 0);
+                            await saveOwnerSetting({ posRevenue: sum });
+                            showToast(`已加總每日 POS：${fmtHKD(sum)}`);
+                          }}
+                          className="text-xs px-3 py-1.5 rounded-lg bg-[#C5A059]/20 text-[#C5A059] font-semibold"
+                        >
+                          由每日 POS 自動加總
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3">
+                          <label className="block text-[11px] text-zinc-400">本月 POS 累計營業額 (HK$)</label>
+                          <input type="number" value={settings.posRevenue} onChange={(e) => saveOwnerSetting({ posRevenue: Number(e.target.value) || 0 })} className="w-full bg-transparent text-xl font-black text-[#C5A059] focus:outline-none" />
+                        </div>
+                        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3">
+                          <label className="block text-[11px] text-zinc-400">本月兼職 (PT) 人工 (HK$)</label>
+                          <input type="number" value={settings.partTimeLabor} onChange={(e) => saveOwnerSetting({ partTimeLabor: Number(e.target.value) || 0 })} className="w-full bg-transparent text-xl font-black text-white focus:outline-none" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-white p-4 rounded-2xl border border-zinc-200">
+                        <div className="text-xs text-zinc-500">預估純利潤</div>
+                        <div className={`text-2xl font-black mt-1 ${stats.netProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{stats.netProfit >= 0 ? '+' : ''}{fmtHKD(stats.netProfit)}</div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border border-zinc-200">
+                        <div className="flex justify-between items-center"><span className="text-xs text-zinc-500">純食材 %</span><Badge value={stats.pureFoodPct} greenMax={32} yellowMax={35} /></div>
+                        <div className="text-2xl font-black mt-1">{fmtPct(stats.pureFoodPct)}</div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border-2 border-[#C5A059]/60">
+                        <div className="flex justify-between items-center"><span className="text-xs font-bold text-amber-900">牛肉總計</span><Badge value={stats.beefPct} greenMax={16} yellowMax={19} /></div>
+                        <div className="text-lg font-black mt-1">{fmtHKD(stats.beefTotal)} <span className="text-xs text-amber-800">({fmtPct(stats.beefPct)})</span></div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border-2 border-rose-300">
+                        <div className="flex justify-between items-center"><span className="text-xs font-bold text-rose-800">刺身總計</span><Badge value={stats.sashimiPct} greenMax={12} yellowMax={15} /></div>
+                        <div className="text-lg font-black mt-1">{fmtHKD(stats.sashimiTotal)} <span className="text-xs text-rose-700">({fmtPct(stats.sashimiPct)})</span></div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-5 rounded-2xl border border-zinc-200 space-y-2.5">
+                      <h3 className="text-sm font-bold mb-2">14 款食材支出排行</h3>
+                      {stats.ranked.map((item) => {
+                        const maxVal = Math.max(1, stats.ranked[0]?.amount || 1);
+                        const w = Math.round((item.amount / maxVal) * 100);
+                        return (
+                          <div key={item.id} className="text-xs">
+                            <div className="flex justify-between mb-1">
+                              <span className="font-semibold">{item.label}</span>
+                              <span className="font-bold">{fmtHKD(item.amount)} ({stats.posRev > 0 ? ((item.amount / stats.posRev) * 100).toFixed(1) : '0.0'}%)</span>
+                            </div>
+                            <div className="w-full h-2.5 bg-zinc-100 rounded-full overflow-hidden">
+                              <div className="h-full rounded-full" style={{ width: `${w}%`, backgroundColor: item.color }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
+                      <div className="p-4 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold">入貨明細 ({filteredPurchases.length} 筆)</span>
+                        <div className="flex gap-2">
+                          <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} className="border border-zinc-300 rounded-lg px-2 py-1 text-xs">
+                            <option value="all">全部類別</option>
+                            {ALL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                          </select>
+                          <button onClick={handleExportCSV} className="px-3 py-1 rounded-lg bg-[#121212] text-[#C5A059] text-xs font-bold">匯出 CSV</button>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-zinc-100 max-h-96 overflow-y-auto">
+                        {filteredPurchases.map((item) => (
+                          <div key={item.id} className="px-4 py-3 flex justify-between items-center text-xs">
+                            <div>
+                              <span className="font-bold">{CATEGORY_MAP[item.category]?.label || item.category}</span>
+                              <span className="text-zinc-400 ml-2">{item.date}</span>
+                              {item.note && <p className="text-zinc-500 mt-0.5">{item.note}</p>}
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-bold text-sm">{fmtHKD(item.amount)}</span>
+                              <button onClick={() => handleDelete(item)} className="text-red-500">刪除</button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="bg-[#121212] text-white rounded-2xl p-5 space-y-3">
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm font-bold text-[#C5A059]">每日監控</span>
+                        <input type="date" value={dailyDate} onChange={(e) => setDailyDate(e.target.value)} className="bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-1.5 text-xs text-white" />
+                      </div>
+                      <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3">
+                        <label className="block text-[11px] text-zinc-400">{dailyDate} 當日 POS 營業額 (HK$)</label>
+                        <input type="number" placeholder="例如：9500" value={dailyPosMap[dailyDate] ?? ''} onChange={(e) => saveDailyPos(dailyDate, e.target.value)} className="w-full bg-transparent text-2xl font-black text-[#C5A059] focus:outline-none" />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-white p-4 rounded-2xl border border-zinc-200">
+                        <div className="text-xs text-zinc-500">當日預估盈虧</div>
+                        <div className={`text-2xl font-black mt-1 ${dailyStats.netProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{dailyStats.netProfit >= 0 ? '+' : ''}{fmtHKD(dailyStats.netProfit)}</div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border border-zinc-200">
+                        <div className="flex justify-between items-center"><span className="text-xs text-zinc-500">當日純食材 %</span><Badge value={dailyStats.pureFoodPct} greenMax={32} yellowMax={35} /></div>
+                        <div className="text-2xl font-black mt-1">{fmtPct(dailyStats.pureFoodPct)}</div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border-2 border-[#C5A059]/60">
+                        <div className="flex justify-between items-center"><span className="text-xs font-bold text-amber-900">當日牛肉</span><Badge value={dailyStats.beefPct} greenMax={16} yellowMax={19} /></div>
+                        <div className="text-lg font-black mt-1">{fmtHKD(dailyStats.beefTotal)} ({fmtPct(dailyStats.beefPct)})</div>
+                      </div>
+                      <div className="bg-white p-4 rounded-2xl border-2 border-rose-300">
+                        <div className="flex justify-between items-center"><span className="text-xs font-bold text-rose-800">當日刺身</span><Badge value={dailyStats.sashimiPct} greenMax={12} yellowMax={15} /></div>
+                        <div className="text-lg font-black mt-1">{fmtHKD(dailyStats.sashimiTotal)} ({fmtPct(dailyStats.sashimiPct)})</div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
+                      <div className="p-4 border-b border-zinc-100 flex justify-between items-center">
+                        <span className="text-sm font-bold">{dailyDate} 入貨明細 ({dailyRecords.length} 筆)</span>
+                        <button onClick={() => { setFormDate(dailyDate); setMode('staff'); }} className="px-3 py-1 rounded-lg bg-[#121212] text-[#C5A059] text-xs font-bold">+ 補登當日入貨</button>
+                      </div>
+                      <div className="divide-y divide-zinc-100">
+                        {dailyRecords.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-zinc-400">當日暫無入貨紀錄</p>
+                        ) : (
+                          dailyRecords.map((item) => (
+                            <div key={item.id} className="px-4 py-3 flex justify-between items-center text-xs">
+                              <div>
+                                <span className="font-bold">{CATEGORY_MAP[item.category]?.label || item.category}</span>
+                                {item.note && <p className="text-zinc-500 mt-0.5">{item.note}</p>}
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <span className="font-bold text-sm">{fmtHKD(item.amount)}</span>
+                                <button onClick={() => handleDelete(item)} className="text-red-500">刪除</button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
+```I
